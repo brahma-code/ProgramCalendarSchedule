@@ -1,0 +1,13 @@
+# Gradle files
+.gradle/
+build/
+composeApp/build/
+
+# IDE files
+.idea/
+*.iml
+.DS_Store
+
+# Kotlin/JS & Wasm build caches
+kotlin-js-store/
+.kotlin/
