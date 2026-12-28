@@ -17,8 +17,6 @@ import com.example.programcalendar.theme.AutumnCalendarTheme
 import com.example.programcalendar.ui.CalendarScreen
 import com.example.programcalendar.ui.SettingsScreen
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
@@ -110,13 +108,10 @@ fun App() {
             }
         }
 
-        // Automatic background sync polling every 5 seconds for seamless cross-device sync
+        // Sync once on page load / refresh
         LaunchedEffect(firestoreConfig.enabled, firestoreConfig.projectId) {
             if (firestoreConfig.enabled && firestoreConfig.projectId.isNotBlank()) {
-                while (isActive) {
-                    performPull(firestoreConfig)
-                    delay(5000)
-                }
+                performPull(firestoreConfig)
             } else {
                 syncStatus = SyncStatus.LocalOnly
             }
