@@ -18,6 +18,7 @@ import com.example.programcalendar.ui.CalendarScreen
 import com.example.programcalendar.ui.SettingsScreen
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
@@ -59,16 +60,20 @@ fun App() {
                 return
             }
             coroutineScope.launch {
-                syncStatus = SyncStatus.Syncing
                 val result = remoteStore.fetchLatest(config)
                 result.onSuccess { remoteDoc ->
                     if (remoteDoc != null) {
-                        val parsed = repository.importFromJson(remoteDoc.jsonPayload)
-                        parsed.onSuccess { updated ->
-                            scheduleData = updated
+                        val currentLocalJson = repository.toPrettyJson(scheduleData)
+                        if (remoteDoc.jsonPayload != currentLocalJson) {
+                            val parsed = repository.importFromJson(remoteDoc.jsonPayload)
+                            parsed.onSuccess { updated ->
+                                scheduleData = updated
+                                syncStatus = SyncStatus.Synced(remoteDoc.updatedAtIso.ifEmpty { "just now" })
+                            }.onFailure { err ->
+                                syncStatus = SyncStatus.Error("Parse error: ${err.message}")
+                            }
+                        } else {
                             syncStatus = SyncStatus.Synced(remoteDoc.updatedAtIso.ifEmpty { "just now" })
-                        }.onFailure { err ->
-                            syncStatus = SyncStatus.Error("Parse error: ${err.message}")
                         }
                     } else {
                         // First run - push local schedule to initialize Firestore document
@@ -82,26 +87,6 @@ fun App() {
                     }
                 }.onFailure { err ->
                     syncStatus = SyncStatus.Error(err.message ?: "Fetch error")
-                }
-            }
-        }
-
-        fun triggerDebouncedPush(currentData: ProgramScheduleData, config: FirestoreConfig) {
-            if (!config.enabled || config.projectId.isBlank()) {
-                syncStatus = SyncStatus.LocalOnly
-                return
-            }
-            pendingPushJob?.cancel()
-            pendingPushJob = coroutineScope.launch {
-                delay(800)
-                syncStatus = SyncStatus.Syncing
-                val jsonPayload = repository.toPrettyJson(currentData)
-                val nowIso = Clock.System.now().toString()
-                val pushResult = remoteStore.pushSchedule(config, jsonPayload, nowIso)
-                pushResult.onSuccess {
-                    syncStatus = SyncStatus.Synced("just now")
-                }.onFailure { err ->
-                    syncStatus = SyncStatus.Error(err.message ?: "Push error")
                 }
             }
         }
@@ -125,10 +110,13 @@ fun App() {
             }
         }
 
-        // On startup or config change
-        LaunchedEffect(firestoreConfig.enabled, firestoreConfig.projectId, firestoreConfig.idToken) {
+        // Automatic background sync polling every 5 seconds for seamless cross-device sync
+        LaunchedEffect(firestoreConfig.enabled, firestoreConfig.projectId) {
             if (firestoreConfig.enabled && firestoreConfig.projectId.isNotBlank()) {
-                performPull(firestoreConfig)
+                while (isActive) {
+                    performPull(firestoreConfig)
+                    delay(5000)
+                }
             } else {
                 syncStatus = SyncStatus.LocalOnly
             }
@@ -147,7 +135,7 @@ fun App() {
                             type = type
                         )
                         scheduleData = updated
-                        triggerDebouncedPush(updated, firestoreConfig)
+                        performPushNow(updated, firestoreConfig)
                     },
                     onDeleteEntry = { entryId ->
                         val updated = repository.deleteEntry(
@@ -155,7 +143,7 @@ fun App() {
                             entryId = entryId
                         )
                         scheduleData = updated
-                        triggerDebouncedPush(updated, firestoreConfig)
+                        performPushNow(updated, firestoreConfig)
                     },
                     onOpenSettings = { currentRoute = AppRoute.SETTINGS }
                 )

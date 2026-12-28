@@ -54,6 +54,7 @@ import com.example.programcalendar.model.ProgramType
 import com.example.programcalendar.theme.AutumnPalette
 import kotlinx.coroutines.launch
 
+private val twoWeeksBeforeDays = listOf(21, 20, 19, 18, 17, 16, 15)
 private val weekBeforeDays = listOf(14, 13, 12, 11, 10, 9, 8)
 private val programWeekDays = listOf(7, 6, 5, 4, 3, 2, 1)
 
@@ -89,7 +90,7 @@ fun SettingsScreen(
                             color = Color.White
                         )
                         Text(
-                            text = "Tap day circles to toggle auto-entries",
+                            text = "Tap day circles to toggle auto-entries (up to 3 weeks prior)",
                             fontSize = 11.5.sp,
                             color = AutumnPalette.SoftSand
                         )
@@ -250,7 +251,16 @@ private fun ProgramConfigCard(
                 }
             }
 
-            // Line 1: A week before (Day-14 .. Day-8)
+            // Line 1: Two weeks before (Day-21 .. Day-15)
+            WeekCircleRow(
+                label = "Two weeks before:",
+                days = twoWeeksBeforeDays,
+                selectedDays = selectedDays,
+                programType = programType,
+                onToggleDay = onToggleDay
+            )
+
+            // Line 2: A week before (Day-14 .. Day-8)
             WeekCircleRow(
                 label = "A week before:",
                 days = weekBeforeDays,
@@ -259,7 +269,7 @@ private fun ProgramConfigCard(
                 onToggleDay = onToggleDay
             )
 
-            // Line 2: Program Week (Day-7 .. Day-1)
+            // Line 3: Program Week (Day-7 .. Day-1)
             WeekCircleRow(
                 label = "Program Week:",
                 days = programWeekDays,

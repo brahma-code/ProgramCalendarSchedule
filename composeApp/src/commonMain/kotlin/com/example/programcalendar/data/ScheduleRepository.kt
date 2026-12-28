@@ -90,7 +90,7 @@ class ScheduleRepository(
         )
 
         val configuredOffsets = current.programConfigs[type.displayName]
-            ?.filter { it in 1..14 }
+            ?.filter { it in 1..21 }
             ?.distinct()
             ?.sortedDescending()
             ?: type.defaultDaysBefore
