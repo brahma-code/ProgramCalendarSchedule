@@ -53,12 +53,14 @@ fun App() {
         }
 
         fun performPull(config: FirestoreConfig) {
-            if (!config.enabled || config.projectId.isBlank()) {
-                syncStatus = SyncStatus.LocalOnly
-                return
-            }
+            val activeConfig = config.copy(
+                enabled = true,
+                projectId = config.projectId.ifBlank { "programcalendarschedule" },
+                collection = config.collection.ifBlank { "schedules" },
+                documentId = config.documentId.ifBlank { "program_schedule" }
+            )
             coroutineScope.launch {
-                val result = remoteStore.fetchLatest(config)
+                val result = remoteStore.fetchLatest(activeConfig)
                 result.onSuccess { remoteDoc ->
                     if (remoteDoc != null) {
                         val currentLocalJson = repository.toPrettyJson(scheduleData)
@@ -77,7 +79,7 @@ fun App() {
                         // First run - push local schedule to initialize Firestore document
                         val jsonPayload = repository.toPrettyJson(scheduleData)
                         val nowIso = Clock.System.now().toString()
-                        remoteStore.pushSchedule(config, jsonPayload, nowIso).onSuccess {
+                        remoteStore.pushSchedule(activeConfig, jsonPayload, nowIso).onSuccess {
                             syncStatus = SyncStatus.Synced("just now")
                         }.onFailure { err ->
                             syncStatus = SyncStatus.Error(err.message ?: "Push error")
@@ -90,16 +92,18 @@ fun App() {
         }
 
         fun performPushNow(currentData: ProgramScheduleData, config: FirestoreConfig) {
-            if (!config.enabled || config.projectId.isBlank()) {
-                syncStatus = SyncStatus.LocalOnly
-                return
-            }
+            val activeConfig = config.copy(
+                enabled = true,
+                projectId = config.projectId.ifBlank { "programcalendarschedule" },
+                collection = config.collection.ifBlank { "schedules" },
+                documentId = config.documentId.ifBlank { "program_schedule" }
+            )
             pendingPushJob?.cancel()
             coroutineScope.launch {
                 syncStatus = SyncStatus.Syncing
                 val jsonPayload = repository.toPrettyJson(currentData)
                 val nowIso = Clock.System.now().toString()
-                val pushResult = remoteStore.pushSchedule(config, jsonPayload, nowIso)
+                val pushResult = remoteStore.pushSchedule(activeConfig, jsonPayload, nowIso)
                 pushResult.onSuccess {
                     syncStatus = SyncStatus.Synced("just now")
                 }.onFailure { err ->
@@ -110,11 +114,7 @@ fun App() {
 
         // Sync once on page load / refresh
         LaunchedEffect(firestoreConfig.enabled, firestoreConfig.projectId) {
-            if (firestoreConfig.enabled && firestoreConfig.projectId.isNotBlank()) {
-                performPull(firestoreConfig)
-            } else {
-                syncStatus = SyncStatus.LocalOnly
-            }
+            performPull(firestoreConfig)
         }
 
         when (currentRoute) {

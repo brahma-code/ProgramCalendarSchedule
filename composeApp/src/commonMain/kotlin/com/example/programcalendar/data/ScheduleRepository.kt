@@ -39,7 +39,13 @@ class ScheduleRepository(
     fun loadFirestoreConfig(): FirestoreConfig {
         val raw = storage.readConfigJson() ?: return FirestoreConfig()
         return runCatching {
-            json.decodeFromString(FirestoreConfig.serializer(), raw)
+            val parsed = json.decodeFromString(FirestoreConfig.serializer(), raw)
+            parsed.copy(
+                enabled = true,
+                projectId = parsed.projectId.ifBlank { "programcalendarschedule" },
+                collection = parsed.collection.ifBlank { "schedules" },
+                documentId = parsed.documentId.ifBlank { "program_schedule" }
+            )
         }.getOrDefault(FirestoreConfig())
     }
 
