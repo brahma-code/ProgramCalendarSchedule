@@ -1,17 +1,27 @@
 package com.example.programcalendar.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -19,7 +29,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import com.example.programcalendar.model.CalendarEntry
 import com.example.programcalendar.model.ProgramScheduleData
 import com.example.programcalendar.model.ProgramType
+import com.example.programcalendar.model.SyncStatus
 import com.example.programcalendar.model.YearMonthKey
 import com.example.programcalendar.theme.AutumnPalette
 import kotlinx.datetime.LocalDate
@@ -38,11 +51,13 @@ private val MOBILE_BREAKPOINT = 600.dp
 fun CalendarScreen(
     today: LocalDate,
     scheduleData: ProgramScheduleData,
-    onAddEntry: (date: LocalDate, title: String, type: ProgramType) -> Unit,
+    syncStatus: SyncStatus,
+    onAddEntry: (date: LocalDate, endDate: LocalDate, title: String, type: ProgramType) -> Unit,
     onDeleteEntry: (entryId: String) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     var selectedDateForDialog by remember { mutableStateOf<LocalDate?>(null) }
+    var showErrorDetails by remember { mutableStateOf<String?>(null) }
 
     // Start stack at current month
     val initialMonth = remember(today.year, today.monthNumber) {
@@ -98,12 +113,25 @@ fun CalendarScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(
-                            text = "Program Schedule",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = Color.White
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Program Schedule",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = Color.White
+                            )
+                            SyncStatusBadge(
+                                syncStatus = syncStatus,
+                                onClick = {
+                                    if (syncStatus is SyncStatus.Error) {
+                                        showErrorDetails = syncStatus.message
+                                    }
+                                }
+                            )
+                        }
                         Text(
                             text = monthSubtitle,
                             fontSize = 11.5.sp,
@@ -168,11 +196,64 @@ fun CalendarScreen(
             existingEntries = entriesByDate[clickedDate].orEmpty(),
             programConfigs = scheduleData.programConfigs,
             onDismiss = { selectedDateForDialog = null },
-            onAddEntry = { title, type ->
-                onAddEntry(clickedDate, title, type)
+            onAddEntry = { title, type, endDate ->
+                onAddEntry(clickedDate, endDate, title, type)
                 selectedDateForDialog = null
             },
             onDeleteEntry = onDeleteEntry
         )
     }
+
+    if (showErrorDetails != null) {
+        AlertDialog(
+            onDismissRequest = { showErrorDetails = null },
+            title = { Text("Cloud Sync Error Details", fontWeight = FontWeight.Bold, color = AutumnPalette.DeepEspresso) },
+            text = { Text(showErrorDetails.orEmpty(), color = AutumnPalette.TextPrimary) },
+            confirmButton = {
+                TextButton(onClick = { showErrorDetails = null }) {
+                    Text("OK", color = AutumnPalette.WarmCinnamon, fontWeight = FontWeight.Bold)
+                }
+            },
+            containerColor = AutumnPalette.IvorySurface,
+            shape = RoundedCornerShape(14.dp)
+        )
+    }
 }
+
+@Composable
+fun SyncStatusBadge(
+    syncStatus: SyncStatus,
+    onClick: (() -> Unit)? = null
+) {
+    val (text, color) = when (syncStatus) {
+        is SyncStatus.Synced -> "Synced" to Color(0xFF81C784)
+        is SyncStatus.Syncing -> "Syncing..." to Color(0xFFFFD54F)
+        is SyncStatus.Error -> "Sync Error" to Color(0xFFE57373)
+        is SyncStatus.LocalOnly -> "Local Only" to Color(0xFFB0BEC5)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.25f))
+            .then(
+                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
+            )
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.5.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White
+        )
+    }
+}
+

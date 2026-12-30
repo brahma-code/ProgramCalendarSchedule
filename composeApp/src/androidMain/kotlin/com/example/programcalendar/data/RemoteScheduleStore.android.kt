@@ -1,5 +1,6 @@
 package com.example.programcalendar.data
 
+import com.example.programcalendar.model.CalendarEntry
 import com.example.programcalendar.model.FirestoreConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -8,15 +9,17 @@ import java.net.URL
 
 private class AndroidRemoteScheduleStore : RemoteScheduleStore {
 
-    override suspend fun fetchLatest(config: FirestoreConfig): Result<RemoteDocument?> = withContext(Dispatchers.IO) {
+    override suspend fun fetchLatest(config: FirestoreConfig): Result<RemoteScheduleDocument?> = withContext(Dispatchers.IO) {
         runCatching {
             if (config.projectId.isBlank()) return@runCatching null
             val urlString = FirestoreRestHelper.buildDocumentUrl(config)
             val url = URL(urlString)
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                useCaches = false
                 connectTimeout = 10000
                 readTimeout = 10000
+                setRequestProperty("Cache-Control", "no-cache")
                 if (config.idToken.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${config.idToken}")
                 }
@@ -38,13 +41,14 @@ private class AndroidRemoteScheduleStore : RemoteScheduleStore {
 
     override suspend fun pushSchedule(
         config: FirestoreConfig,
-        jsonPayload: String,
+        configs: Map<String, List<Int>>,
+        primaryEntries: List<CalendarEntry>,
         updatedAtIso: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (config.projectId.isBlank()) error("Project ID is missing")
             val urlString = FirestoreRestHelper.buildPatchUrl(config)
-            val patchBody = FirestoreRestHelper.buildPatchRequestBody(jsonPayload, updatedAtIso)
+            val patchBody = FirestoreRestHelper.buildPatchRequestBody(configs, primaryEntries, updatedAtIso)
             val url = URL(urlString)
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

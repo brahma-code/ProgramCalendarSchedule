@@ -17,6 +17,8 @@ import com.example.programcalendar.theme.AutumnCalendarTheme
 import com.example.programcalendar.ui.CalendarScreen
 import com.example.programcalendar.ui.SettingsScreen
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
@@ -63,23 +65,22 @@ fun App() {
                 val result = remoteStore.fetchLatest(activeConfig)
                 result.onSuccess { remoteDoc ->
                     if (remoteDoc != null) {
-                        val currentLocalJson = repository.toPrettyJson(scheduleData)
-                        if (remoteDoc.jsonPayload != currentLocalJson) {
-                            val parsed = repository.importFromJson(remoteDoc.jsonPayload)
-                            parsed.onSuccess { updated ->
-                                scheduleData = updated
-                                syncStatus = SyncStatus.Synced(remoteDoc.updatedAtIso.ifEmpty { "just now" })
-                            }.onFailure { err ->
-                                syncStatus = SyncStatus.Error("Parse error: ${err.message}")
-                            }
-                        } else {
-                            syncStatus = SyncStatus.Synced(remoteDoc.updatedAtIso.ifEmpty { "just now" })
-                        }
+                        val updatedData = repository.createFromPrimaryEntries(
+                            configs = remoteDoc.configs,
+                            primaryEntries = remoteDoc.primaryEntries
+                        )
+                        scheduleData = updatedData
+                        syncStatus = SyncStatus.Synced(remoteDoc.updatedAtIso.ifEmpty { "just now" })
                     } else {
                         // First run - push local schedule to initialize Firestore document
-                        val jsonPayload = repository.toPrettyJson(scheduleData)
+                        val primaryEntries = scheduleData.entries.filter { !it.isAutoEntry }
                         val nowIso = Clock.System.now().toString()
-                        remoteStore.pushSchedule(activeConfig, jsonPayload, nowIso).onSuccess {
+                        remoteStore.pushSchedule(
+                            config = activeConfig,
+                            configs = scheduleData.programConfigs,
+                            primaryEntries = primaryEntries,
+                            updatedAtIso = nowIso
+                        ).onSuccess {
                             syncStatus = SyncStatus.Synced("just now")
                         }.onFailure { err ->
                             syncStatus = SyncStatus.Error(err.message ?: "Push error")
@@ -101,9 +102,14 @@ fun App() {
             pendingPushJob?.cancel()
             coroutineScope.launch {
                 syncStatus = SyncStatus.Syncing
-                val jsonPayload = repository.toPrettyJson(currentData)
+                val primaryEntries = currentData.entries.filter { !it.isAutoEntry }
                 val nowIso = Clock.System.now().toString()
-                val pushResult = remoteStore.pushSchedule(activeConfig, jsonPayload, nowIso)
+                val pushResult = remoteStore.pushSchedule(
+                    config = activeConfig,
+                    configs = currentData.programConfigs,
+                    primaryEntries = primaryEntries,
+                    updatedAtIso = nowIso
+                )
                 pushResult.onSuccess {
                     syncStatus = SyncStatus.Synced("just now")
                 }.onFailure { err ->
@@ -112,9 +118,13 @@ fun App() {
             }
         }
 
-        // Sync once on page load / refresh
+        // Periodic pull loop on startup and runtime to sync changes across devices
         LaunchedEffect(firestoreConfig.enabled, firestoreConfig.projectId) {
             performPull(firestoreConfig)
+            while (isActive && firestoreConfig.enabled) {
+                delay(12_000)
+                performPull(firestoreConfig)
+            }
         }
 
         when (currentRoute) {
@@ -122,10 +132,12 @@ fun App() {
                 CalendarScreen(
                     today = today,
                     scheduleData = scheduleData,
-                    onAddEntry = { date, title, type ->
+                    syncStatus = syncStatus,
+                    onAddEntry = { date, endDate, title, type ->
                         val updated = repository.addEntryWithAutoEntries(
                             current = scheduleData,
                             programDate = date,
+                            endDate = endDate,
                             title = title,
                             type = type
                         )
@@ -147,10 +159,13 @@ fun App() {
             AppRoute.SETTINGS -> {
                 SettingsScreen(
                     programConfigs = scheduleData.programConfigs,
+                    syncStatus = syncStatus,
                     onSaveConfigs = { updatedConfigs ->
-                        val updated = scheduleData.copy(programConfigs = updatedConfigs)
+                        val updated = repository.updateProgramConfigsAndRecalculateAutoEntries(
+                            current = scheduleData,
+                            newConfigs = updatedConfigs
+                        )
                         scheduleData = updated
-                        repository.saveSchedule(updated)
                         performPushNow(updated, firestoreConfig)
                     },
                     onBack = { currentRoute = AppRoute.CALENDAR }

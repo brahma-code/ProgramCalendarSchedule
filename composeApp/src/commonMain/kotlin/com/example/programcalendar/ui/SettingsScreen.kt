@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.programcalendar.model.ProgramType
+import com.example.programcalendar.model.SyncStatus
 import com.example.programcalendar.theme.AutumnPalette
 import kotlinx.coroutines.launch
 
@@ -62,6 +63,7 @@ private val programWeekDays = listOf(7, 6, 5, 4, 3, 2, 1)
 @Composable
 fun SettingsScreen(
     programConfigs: Map<String, List<Int>>,
+    syncStatus: SyncStatus,
     onSaveConfigs: (Map<String, List<Int>>) -> Unit,
     onBack: () -> Unit
 ) {
@@ -83,12 +85,18 @@ fun SettingsScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(
-                            text = "Program Settings",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = Color.White
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Program Settings",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = Color.White
+                            )
+                            SyncStatusBadge(syncStatus = syncStatus)
+                        }
                         Text(
                             text = "Tap day circles to toggle auto-entries (up to 3 weeks prior)",
                             fontSize = 11.5.sp,

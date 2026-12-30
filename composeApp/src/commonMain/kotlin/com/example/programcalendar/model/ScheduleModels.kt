@@ -92,7 +92,8 @@ data class CalendarEntry(
     val typeName: String,
     val isAutoEntry: Boolean = false,
     val parentEntryId: String? = null,
-    val daysBefore: Int? = null
+    val daysBefore: Int? = null,
+    val endDateIso: String? = null
 ) {
     val date: LocalDate
         get() = LocalDate.parse(dateIso)

@@ -55,6 +55,7 @@ import com.example.programcalendar.theme.AutumnPalette
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,14 +64,20 @@ fun AddEntryDialog(
     existingEntries: List<CalendarEntry>,
     programConfigs: Map<String, List<Int>>,
     onDismiss: () -> Unit,
-    onAddEntry: (title: String, type: ProgramType) -> Unit,
+    onAddEntry: (title: String, type: ProgramType, endDate: LocalDate) -> Unit,
     onDeleteEntry: (entryId: String) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var selectedType by remember { mutableStateOf(ProgramType.IE) }
-    var dropdownExpanded by remember { mutableStateOf(false) }
+    var durationDays by remember { mutableStateOf(1) }
+    var typeDropdownExpanded by remember { mutableStateOf(false) }
+    var durationDropdownExpanded by remember { mutableStateOf(false) }
     var showTitleError by remember { mutableStateOf(false) }
     var entryToDeleteId by remember { mutableStateOf<String?>(null) }
+
+    val calculatedEndDate = remember(selectedDate, durationDays) {
+        selectedDate.plus(durationDays - 1, DateTimeUnit.DAY)
+    }
 
     val configuredOffsets = remember(selectedType, programConfigs) {
         (programConfigs[selectedType.displayName] ?: selectedType.defaultDaysBefore)
@@ -97,7 +104,7 @@ fun AddEntryDialog(
                         )
                     )
                     Text(
-                        text = formatFullDate(selectedDate),
+                        text = "Start Date: ${formatFullDate(selectedDate)}",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = AutumnPalette.TextSecondary
                         )
@@ -116,7 +123,7 @@ fun AddEntryDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 500.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -128,7 +135,7 @@ fun AddEntryDialog(
                         if (showTitleError && it.isNotBlank()) showTitleError = false
                     },
                     label = { Text("Title *") },
-                    placeholder = { Text("e.g. Inner Engineering Batch") },
+                    placeholder = { Text("e.g. IE Program") },
                     singleLine = true,
                     isError = showTitleError,
                     supportingText = if (showTitleError) {
@@ -145,8 +152,8 @@ fun AddEntryDialog(
 
                 // Program Type dropdown
                 ExposedDropdownMenuBox(
-                    expanded = dropdownExpanded,
-                    onExpandedChange = { dropdownExpanded = !dropdownExpanded },
+                    expanded = typeDropdownExpanded,
+                    onExpandedChange = { typeDropdownExpanded = !typeDropdownExpanded },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     OutlinedTextField(
@@ -163,7 +170,7 @@ fun AddEntryDialog(
                             )
                         },
                         trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded)
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = typeDropdownExpanded)
                         },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = selectedType.primaryColor,
@@ -176,8 +183,8 @@ fun AddEntryDialog(
                     )
 
                     ExposedDropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false },
+                        expanded = typeDropdownExpanded,
+                        onDismissRequest = { typeDropdownExpanded = false },
                         modifier = Modifier.background(AutumnPalette.IvorySurface)
                     ) {
                         ProgramType.entries.forEach { programType ->
@@ -206,14 +213,76 @@ fun AddEntryDialog(
                                 },
                                 onClick = {
                                     selectedType = programType
-                                    dropdownExpanded = false
+                                    typeDropdownExpanded = false
                                 }
                             )
                         }
                     }
                 }
 
-                // Live auto-entry preview box
+                // Duration / End Date Dropdown (1..21 days)
+                ExposedDropdownMenuBox(
+                    expanded = durationDropdownExpanded,
+                    onExpandedChange = { durationDropdownExpanded = !durationDropdownExpanded },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val durationLabel = if (durationDays == 1) {
+                        "1 Day (Ends ${selectedDate.dayOfMonth} ${shortMonth(selectedDate.monthNumber)})"
+                    } else {
+                        "$durationDays Days (Ends ${calculatedEndDate.dayOfMonth} ${shortMonth(calculatedEndDate.monthNumber)})"
+                    }
+
+                    OutlinedTextField(
+                        value = durationLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Program Duration / End Date (1–21 Days)") },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = durationDropdownExpanded)
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AutumnPalette.AutumnOrange,
+                            unfocusedBorderColor = AutumnPalette.OutlineWarm,
+                            focusedLabelColor = AutumnPalette.DeepEspresso
+                        ),
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+
+                    ExposedDropdownMenu(
+                        expanded = durationDropdownExpanded,
+                        onDismissRequest = { durationDropdownExpanded = false },
+                        modifier = Modifier
+                            .heightIn(max = 260.dp)
+                            .background(AutumnPalette.IvorySurface)
+                    ) {
+                        (1..21).forEach { days ->
+                            val endDateForOption = selectedDate.plus(days - 1, DateTimeUnit.DAY)
+                            val optionText = if (days == 1) {
+                                "1 Day (Ends ${endDateForOption.dayOfMonth} ${shortMonth(endDateForOption.monthNumber)})"
+                            } else {
+                                "$days Days (Ends ${endDateForOption.dayOfMonth} ${shortMonth(endDateForOption.monthNumber)})"
+                            }
+
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = optionText,
+                                        color = AutumnPalette.TextPrimary,
+                                        fontWeight = if (days == durationDays) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    durationDays = days
+                                    durationDropdownExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Live preview box for program entries & auto-entries
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -227,27 +296,37 @@ fun AddEntryDialog(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val displayTitle = title.ifBlank { "Program" }
                     Text(
-                        text = if (configuredOffsets.isEmpty()) {
-                            "No auto-entries configured for ${selectedType.displayName}."
-                        } else {
-                            "Auto-entries to populate (${configuredOffsets.size}):"
-                        },
+                        text = if (durationDays == 1) "Entry: $displayTitle" else "Program Span ($durationDays days):",
                         style = MaterialTheme.typography.labelMedium.copy(
                             color = selectedType.autoEntryTextColor,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                     )
+                    if (durationDays > 1) {
+                        Text(
+                            text = "• Day 1 (${selectedDate.dayOfMonth} ${shortMonth(selectedDate.monthNumber)}): $displayTitle starts\n" +
+                                    (if (durationDays > 2) "• Day 2..${durationDays - 1}: $displayTitle Day 2 .. Day ${durationDays - 1}\n" else "") +
+                                    "• Day $durationDays (${calculatedEndDate.dayOfMonth} ${shortMonth(calculatedEndDate.monthNumber)}): $displayTitle Last day",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = selectedType.autoEntryTextColor,
+                                fontSize = 11.sp
+                            )
+                        )
+                    }
+
                     if (configuredOffsets.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(2.dp))
                         val previewText = configuredOffsets.joinToString(", ") { offset ->
                             val target = selectedDate.minus(offset, DateTimeUnit.DAY)
                             "Day-$offset (${target.dayOfMonth} ${shortMonth(target.monthNumber)})"
                         }
                         Text(
-                            text = previewText,
+                            text = "Auto-entries before Start Date (${configuredOffsets.size}): $previewText",
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = selectedType.autoEntryTextColor,
-                                fontSize = 11.5.sp
+                                fontSize = 11.sp
                             )
                         )
                     }
@@ -288,7 +367,7 @@ fun AddEntryDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (entry.isAutoEntry) "${entry.typeName} • Auto reminder" else entry.typeName,
+                                        text = if (entry.isAutoEntry) "${entry.typeName} • Auto entry" else entry.typeName,
                                         color = fgColor.copy(alpha = 0.85f),
                                         fontSize = 10.sp
                                     )
@@ -317,7 +396,7 @@ fun AddEntryDialog(
                     if (title.isBlank()) {
                         showTitleError = true
                     } else {
-                        onAddEntry(title.trim(), selectedType)
+                        onAddEntry(title.trim(), selectedType, calculatedEndDate)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
@@ -351,7 +430,7 @@ fun AddEntryDialog(
                         color = AutumnPalette.TextPrimary
                     )
                 )
-        },
+            },
             confirmButton = {
                 Button(
                     onClick = {

@@ -1,5 +1,6 @@
 package com.example.programcalendar.data
 
+import com.example.programcalendar.model.CalendarEntry
 import com.example.programcalendar.model.FirestoreConfig
 import kotlinx.browser.window
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -25,22 +26,34 @@ private suspend fun <T : JsAny?> Promise<T>.await(): T = suspendCancellableCorou
     )
 }
 
+@JsFun("(method, headers) => ({ method: method, headers: headers })")
+private external fun jsCreateRequestInit(method: String, headers: Headers): RequestInit
+
+@JsFun("(method, headers, body) => ({ method: method, headers: headers, body: body })")
+private external fun jsCreateRequestInitWithBody(method: String, headers: Headers, body: JsAny): RequestInit
+
+private fun createFetchInit(method: String, headers: Headers, body: String? = null): RequestInit {
+    return if (body != null) {
+        jsCreateRequestInitWithBody(method, headers, body.toJsString())
+    } else {
+        jsCreateRequestInit(method, headers)
+    }
+}
+
 private class WasmJsRemoteScheduleStore : RemoteScheduleStore {
 
-    override suspend fun fetchLatest(config: FirestoreConfig): Result<RemoteDocument?> {
+    override suspend fun fetchLatest(config: FirestoreConfig): Result<RemoteScheduleDocument?> {
         return runCatching {
             if (config.projectId.isBlank()) return@runCatching null
             val urlString = FirestoreRestHelper.buildDocumentUrl(config)
 
             val headers = Headers()
+            headers.append("Cache-Control", "no-cache")
             if (config.idToken.isNotBlank()) {
                 headers.append("Authorization", "Bearer ${config.idToken}")
             }
 
-            val init = RequestInit(
-                method = "GET",
-                headers = headers
-            )
+            val init = createFetchInit("GET", headers)
 
             val response: Response = window.fetch(urlString, init).await()
             val status = response.status.toInt()
@@ -59,13 +72,14 @@ private class WasmJsRemoteScheduleStore : RemoteScheduleStore {
 
     override suspend fun pushSchedule(
         config: FirestoreConfig,
-        jsonPayload: String,
+        configs: Map<String, List<Int>>,
+        primaryEntries: List<CalendarEntry>,
         updatedAtIso: String
     ): Result<Unit> {
         return runCatching {
             if (config.projectId.isBlank()) error("Project ID is missing")
             val urlString = FirestoreRestHelper.buildPatchUrl(config)
-            val patchBody = FirestoreRestHelper.buildPatchRequestBody(jsonPayload, updatedAtIso)
+            val patchBody = FirestoreRestHelper.buildPatchRequestBody(configs, primaryEntries, updatedAtIso)
 
             val headers = Headers()
             headers.append("Content-Type", "application/json")
@@ -73,11 +87,7 @@ private class WasmJsRemoteScheduleStore : RemoteScheduleStore {
                 headers.append("Authorization", "Bearer ${config.idToken}")
             }
 
-            val init = RequestInit(
-                method = "PATCH",
-                headers = headers,
-                body = patchBody.toJsString()
-            )
+            val init = createFetchInit("PATCH", headers, patchBody)
 
             val response: Response = window.fetch(urlString, init).await()
             val status = response.status.toInt()
@@ -102,11 +112,7 @@ private class WasmJsRemoteScheduleStore : RemoteScheduleStore {
             val headers = Headers()
             headers.append("Content-Type", "application/json")
 
-            val init = RequestInit(
-                method = "POST",
-                headers = headers,
-                body = payload.toJsString()
-            )
+            val init = createFetchInit("POST", headers, payload)
 
             val response: Response = window.fetch(urlString, init).await()
             val status = response.status.toInt()
@@ -131,11 +137,7 @@ private class WasmJsRemoteScheduleStore : RemoteScheduleStore {
             val headers = Headers()
             headers.append("Content-Type", "application/json")
 
-            val init = RequestInit(
-                method = "POST",
-                headers = headers,
-                body = payload.toJsString()
-            )
+            val init = createFetchInit("POST", headers, payload)
 
             val response: Response = window.fetch(urlString, init).await()
             val status = response.status.toInt()

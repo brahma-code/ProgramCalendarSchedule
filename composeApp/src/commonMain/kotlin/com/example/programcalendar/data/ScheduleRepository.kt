@@ -8,6 +8,7 @@ import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 
 class ScheduleRepository(
     private val storage: ScheduleStorage
@@ -17,41 +18,29 @@ class ScheduleRepository(
     val storageDescription: String
         get() = storage.storageLabel
 
+    /**
+     * In-memory initial template data.
+     * Persistence is handled exclusively via Cloud Firestore.
+     */
     fun loadSchedule(): ProgramScheduleData {
-        val raw = storage.readJson() ?: return DefaultScheduleData.defaultData().also { saveSchedule(it) }
-        return runCatching {
-            val parsed = json.decodeFromString(ProgramScheduleData.serializer(), raw)
-            // Ensure all 7 program types exist in programConfigs even if loaded from an older JSON
-            val mergedConfigs = ProgramType.entries.associate { type ->
-                type.displayName to (parsed.programConfigs[type.displayName] ?: type.defaultDaysBefore)
-            }
-            parsed.copy(programConfigs = mergedConfigs)
-        }.getOrElse {
-            DefaultScheduleData.defaultData()
-        }
+        return DefaultScheduleData.defaultData()
     }
 
     fun saveSchedule(data: ProgramScheduleData) {
-        val encoded = json.encodeToString(ProgramScheduleData.serializer(), data)
-        storage.writeJson(encoded)
+        // No local disk/browser caching. Firestore is the sole source of truth.
     }
 
     fun loadFirestoreConfig(): FirestoreConfig {
-        val raw = storage.readConfigJson() ?: return FirestoreConfig()
-        return runCatching {
-            val parsed = json.decodeFromString(FirestoreConfig.serializer(), raw)
-            parsed.copy(
-                enabled = true,
-                projectId = parsed.projectId.ifBlank { "programcalendarschedule" },
-                collection = parsed.collection.ifBlank { "schedules" },
-                documentId = parsed.documentId.ifBlank { "program_schedule" }
-            )
-        }.getOrDefault(FirestoreConfig())
+        return FirestoreConfig(
+            enabled = true,
+            projectId = "programcalendarschedule",
+            collection = "schedules",
+            documentId = "program_schedule"
+        )
     }
 
     fun saveFirestoreConfig(config: FirestoreConfig) {
-        val encoded = json.encodeToString(FirestoreConfig.serializer(), config)
-        storage.writeConfigJson(encoded)
+        // Configuration is fixed for Cloud Firestore integration.
     }
 
     fun exportToJsonFile(data: ProgramScheduleData): Boolean {
@@ -65,34 +54,140 @@ class ScheduleRepository(
             val mergedConfigs = ProgramType.entries.associate { type ->
                 type.displayName to (parsed.programConfigs[type.displayName] ?: type.defaultDaysBefore)
             }
-            val normalized = parsed.copy(programConfigs = mergedConfigs)
-            saveSchedule(normalized)
-            normalized
+            parsed.copy(programConfigs = mergedConfigs)
         }
     }
 
     fun toPrettyJson(data: ProgramScheduleData): String =
         json.encodeToString(ProgramScheduleData.serializer(), data)
 
+    fun createFromPrimaryEntries(
+        configs: Map<String, List<Int>>,
+        primaryEntries: List<CalendarEntry>
+    ): ProgramScheduleData {
+        val mergedConfigs = ProgramType.entries.associate { type ->
+            type.displayName to (configs[type.displayName] ?: type.defaultDaysBefore)
+        }
+        val baseData = ProgramScheduleData(
+            programConfigs = mergedConfigs,
+            entries = primaryEntries.filter { !it.isAutoEntry }
+        )
+        return updateProgramConfigsAndRecalculateAutoEntries(baseData, mergedConfigs)
+    }
+
     /**
-     * Adds a primary program entry on [programDate] and automatically populates countdown
-     * entries on `(programDate - n days)` for each configured day offset `n`.
+     * Generates all program calendar entries for a primary program entry:
+     * 1. Multi-day span entries from Start Date to End Date:
+     *    - Day 1: "<title> starts" (if multi-day) or "<title>" (if single-day)
+     *    - Day 2..N-1: "<title> Day 2", etc.
+     *    - Day N: "<title> Last day"
+     * 2. Countdown auto-entries before Start Date based on [configuredOffsets].
+     */
+    private fun generateEntriesForPrimaryProgram(
+        primary: CalendarEntry,
+        configuredOffsets: List<Int>
+    ): List<CalendarEntry> {
+        val result = mutableListOf<CalendarEntry>()
+        val startDate = primary.date
+        val parsedEndDate = primary.endDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val effectiveEndDate = if (parsedEndDate != null && parsedEndDate >= startDate) parsedEndDate else startDate
+
+        val rawTitle = primary.title.removeSuffix(" starts").trim()
+
+        var totalDays = 0
+        var d = startDate
+        while (d <= effectiveEndDate) {
+            totalDays++
+            d = d.plus(1, DateTimeUnit.DAY)
+        }
+
+        // 1. Program span entries (Start Date to End Date)
+        var currentDate = startDate
+        var dayNumber = 1
+        while (currentDate <= effectiveEndDate) {
+            val displayTitle = if (totalDays <= 1) {
+                rawTitle
+            } else if (dayNumber == 1) {
+                "$rawTitle starts"
+            } else if (dayNumber == totalDays) {
+                "$rawTitle Last day"
+            } else {
+                "$rawTitle Day $dayNumber"
+            }
+
+            if (dayNumber == 1) {
+                result.add(
+                    primary.copy(
+                        dateIso = currentDate.toString(),
+                        title = displayTitle,
+                        isAutoEntry = false,
+                        endDateIso = if (totalDays > 1) effectiveEndDate.toString() else null
+                    )
+                )
+            } else {
+                result.add(
+                    CalendarEntry(
+                        id = "${primary.id}_span_$dayNumber",
+                        dateIso = currentDate.toString(),
+                        title = displayTitle,
+                        typeName = primary.typeName,
+                        isAutoEntry = true,
+                        parentEntryId = primary.id,
+                        daysBefore = null
+                    )
+                )
+            }
+
+            currentDate = currentDate.plus(1, DateTimeUnit.DAY)
+            dayNumber++
+        }
+
+        // 2. Countdown auto-entries before Start Date
+        configuredOffsets.forEach { daysBefore ->
+            val targetDate = startDate.minus(daysBefore, DateTimeUnit.DAY)
+            val labelText = if (daysBefore == 1) {
+                "1 day for ${primary.typeName}"
+            } else {
+                "$daysBefore days for ${primary.typeName}"
+            }
+            result.add(
+                CalendarEntry(
+                    id = "${primary.id}_auto_$daysBefore",
+                    dateIso = targetDate.toString(),
+                    title = labelText,
+                    typeName = primary.typeName,
+                    isAutoEntry = true,
+                    parentEntryId = primary.id,
+                    daysBefore = daysBefore
+                )
+            )
+        }
+
+        return result
+    }
+
+    /**
+     * Adds a primary program entry from [programDate] to [endDate] and automatically populates
+     * multi-day span entries and countdown entries on `(programDate - n days)`.
      */
     fun addEntryWithAutoEntries(
         current: ProgramScheduleData,
         programDate: LocalDate,
+        endDate: LocalDate = programDate,
         title: String,
         type: ProgramType
     ): ProgramScheduleData {
         val parentId = "entry_${Clock.System.now().toEpochMilliseconds()}_${current.entries.size}"
-        val mainEntry = CalendarEntry(
+        val effectiveEndDate = if (endDate >= programDate) endDate else programDate
+        val primaryEntry = CalendarEntry(
             id = parentId,
             dateIso = programDate.toString(),
             title = title.trim(),
             typeName = type.displayName,
             isAutoEntry = false,
             parentEntryId = null,
-            daysBefore = null
+            daysBefore = null,
+            endDateIso = if (effectiveEndDate > programDate) effectiveEndDate.toString() else null
         )
 
         val configuredOffsets = current.programConfigs[type.displayName]
@@ -101,48 +196,55 @@ class ScheduleRepository(
             ?.sortedDescending()
             ?: type.defaultDaysBefore
 
-        val autoEntries = configuredOffsets.map { daysBefore ->
-            val targetDate = programDate.minus(daysBefore, DateTimeUnit.DAY)
-            val labelText = if (daysBefore == 1) {
-                "1 day for ${type.displayName}"
-            } else {
-                "$daysBefore days for ${type.displayName}"
-            }
-            CalendarEntry(
-                id = "${parentId}_auto_$daysBefore",
-                dateIso = targetDate.toString(),
-                title = labelText,
-                typeName = type.displayName,
-                isAutoEntry = true,
-                parentEntryId = parentId,
-                daysBefore = daysBefore
-            )
-        }
+        val generatedEntries = generateEntriesForPrimaryProgram(primaryEntry, configuredOffsets)
 
-        val updated = current.copy(entries = current.entries + mainEntry + autoEntries)
-        saveSchedule(updated)
-        return updated
+        return current.copy(entries = current.entries + generatedEntries)
     }
 
     /**
-     * Deletes an entry. If it is a main program entry, all of its linked auto-entries
-     * are deleted as well.
+     * Deletes an entry. Deletes the primary program entry, all of its multi-day span entries,
+     * and all of its linked auto-entries.
      */
     fun deleteEntry(
         current: ProgramScheduleData,
         entryId: String
     ): ProgramScheduleData {
+        val targetEntry = current.entries.firstOrNull { it.id == entryId }
+        val mainId = targetEntry?.parentEntryId ?: entryId
         val updatedEntries = current.entries.filterNot {
-            it.id == entryId || it.parentEntryId == entryId
+            it.id == mainId || it.parentEntryId == mainId
         }
-        val updated = current.copy(entries = updatedEntries)
-        saveSchedule(updated)
-        return updated
+        return current.copy(entries = updatedEntries)
+    }
+
+    /**
+     * Updates program configurations and recalculates auto-entries and span entries
+     * for all existing primary program entries.
+     */
+    fun updateProgramConfigsAndRecalculateAutoEntries(
+        current: ProgramScheduleData,
+        newConfigs: Map<String, List<Int>>
+    ): ProgramScheduleData {
+        val primaryEntries = current.entries.filter { !it.isAutoEntry }
+        val newGeneratedEntries = primaryEntries.flatMap { primary ->
+            val pType = primary.programType
+            val configuredOffsets = (newConfigs[pType.displayName] ?: pType.defaultDaysBefore)
+                .filter { it in 1..21 }
+                .distinct()
+                .sortedDescending()
+
+            generateEntriesForPrimaryProgram(primary, configuredOffsets)
+        }
+
+        return current.copy(
+            programConfigs = newConfigs,
+            entries = newGeneratedEntries
+        )
     }
 
     /**
      * Toggles a specific day offset (`1..14`, corresponding to `Day-1..Day-14`)
-     * for a given [type] and saves to `program_schedule.json`.
+     * for a given [type].
      */
     fun toggleDayOffset(
         current: ProgramScheduleData,
@@ -158,16 +260,12 @@ class ScheduleRepository(
         val updatedConfigs = current.programConfigs.toMutableMap().apply {
             put(type.displayName, updatedSet)
         }
-        val updated = current.copy(programConfigs = updatedConfigs)
-        saveSchedule(updated)
-        return updated
+        return current.copy(programConfigs = updatedConfigs)
     }
 
     fun resetConfigsToDefaults(current: ProgramScheduleData): ProgramScheduleData {
-        val updated = current.copy(
+        return current.copy(
             programConfigs = ProgramType.entries.associate { it.displayName to it.defaultDaysBefore }
         )
-        saveSchedule(updated)
-        return updated
     }
 }
